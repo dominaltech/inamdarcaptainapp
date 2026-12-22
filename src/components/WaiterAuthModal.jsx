@@ -6,6 +6,10 @@ export default function WaiterAuthModal({
   isOpen,
   onClose,
   requirePrivileged = false,
+  switchProfile = true,
+  title,
+  subtitle,
+  submitLabel,
   onAuthSuccess,
 }) {
   const { staff, currentWaiter, selectWaiter } = useCaptain();
@@ -69,13 +73,15 @@ export default function WaiterAuthModal({
       return;
     }
 
-    selectWaiter(selectedStaff);
+    if (switchProfile) {
+      selectWaiter(selectedStaff);
+    }
     onAuthSuccess?.(selectedStaff);
     onClose();
   };
 
   const handleQuickLogin = (member) => {
-    if (isOwnerOrManagerRole(member?.role) || requirePrivileged) return;
+    if (isOwnerOrManagerRole(member?.role) || requirePrivileged || !switchProfile) return;
     selectWaiter(member);
     onAuthSuccess?.(member);
     onClose();
@@ -113,10 +119,10 @@ export default function WaiterAuthModal({
             </div>
             <div>
               <h3 style={{ fontSize: '16px', fontWeight: '800', color: 'var(--text-main)' }}>
-                {requirePrivileged ? 'Owner / Manager Access' : 'Captain Switcher'}
+                {title || (requirePrivileged ? 'Owner / Manager Access' : 'Captain Switcher')}
               </h3>
               <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                {requirePrivileged ? 'Enter Owner or Manager PIN to manage item images' : 'Select staff profile'}
+                {subtitle || (requirePrivileged ? 'Enter Owner or Manager PIN to manage item images' : 'Select staff profile')}
               </p>
             </div>
           </div>
@@ -260,7 +266,7 @@ export default function WaiterAuthModal({
               </div>
 
               <div style={{ display: 'flex', gap: '8px' }}>
-                {!isSelectedPrivileged && !requirePrivileged && (
+                {!isSelectedPrivileged && !requirePrivileged && switchProfile && (
                   <button
                     type="button"
                     onClick={() => handleQuickLogin(selectedStaff)}
@@ -277,7 +283,7 @@ export default function WaiterAuthModal({
                   style={{ flex: 2, fontSize: '13px' }}
                 >
                   <Check size={16} />
-                  <span>{requirePrivileged ? 'Verify & Unlock' : 'Confirm & Start Shift'}</span>
+                  <span>{submitLabel || (requirePrivileged ? 'Verify & Unlock' : 'Confirm & Start Shift')}</span>
                 </button>
               </div>
             </>

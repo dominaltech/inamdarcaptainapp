@@ -1,8 +1,9 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useCaptain } from '../context/CaptainContext';
 import { soundEngine } from '../services/soundEngine';
 import DishImageLightbox from './DishImageLightbox';
 import EditableQtyInput from './EditableQtyInput';
+import WaiterAuthModal from './WaiterAuthModal';
 import {
   ArrowLeft,
   Search,
@@ -15,7 +16,8 @@ import {
   Trash2,
   User,
   Edit3,
-  AlertTriangle
+  AlertTriangle,
+  Lock
 } from 'lucide-react';
 
 export default function MenuOrderView({ table, onBack }) {
@@ -23,6 +25,8 @@ export default function MenuOrderView({ table, onBack }) {
     menuItems,
     fireKot,
     cancelOrderItem,
+    canCancelFiredKot,
+    currentWaiter,
     orderItems,
     dishImages,
     getTableCustomer,
@@ -47,12 +51,23 @@ export default function MenuOrderView({ table, onBack }) {
   // Full-screen dish photo preview state
   const [previewDish, setPreviewDish] = useState(null);
 
-  // Cancel fired KOT item modal state
+  // Cancel fired KOT item modal state (Manager or Owner only)
   const [cancelTargetItem, setCancelTargetItem] = useState(null);
   const [cancelItemQty, setCancelItemQty] = useState(1);
   const [cancelReason, setCancelReason] = useState('Customer Changed Mind');
   const [isCancelling, setIsCancelling] = useState(false);
+  const [pendingCancelAuthItem, setPendingCancelAuthItem] = useState(null);
+  const [cancelAuthorizer, setCancelAuthorizer] = useState(null);
   const [orderNotice, setOrderNotice] = useState(null);
+  const prevCanCancelRef = useRef(canCancelFiredKot);
+
+  useEffect(() => {
+    if (prevCanCancelRef.current && !canCancelFiredKot) {
+      setCancelTargetItem(null);
+      setCancelAuthorizer(null);
+    }
+    prevCanCancelRef.current = canCancelFiredKot;
+  }, [canCancelFiredKot]);
 
   useEffect(() => {
     if (!orderNotice) return undefined;
@@ -180,11 +195,26 @@ export default function MenuOrderView({ table, onBack }) {
     }, 0) * 100
   ) / 100;
 
-  const openCancelModal = (item) => {
-    soundEngine.playTap();
+  const closeCancelModal = () => {
+    if (isCancelling) return;
+    setCancelTargetItem(null);
+    setCancelAuthorizer(null);
+  };
+
+  const startCancelFlow = (item, authorizer) => {
+    setCancelAuthorizer(authorizer);
     setCancelTargetItem(item);
     setCancelItemQty(Number(item.qty) || 1);
     setCancelReason('Customer Changed Mind');
+  };
+
+  const openCancelModal = (item) => {
+    soundEngine.playTap();
+    if (canCancelFiredKot) {
+      startCancelFlow(item, currentWaiter);
+    } else {
+      setPendingCancelAuthItem(item);
+    }
   };
 
   const handleConfirmCancelItem = async () => {
@@ -195,6 +225,7 @@ export default function MenuOrderView({ table, onBack }) {
         item: cancelTargetItem,
         cancelQty: cancelItemQty,
         reason: cancelReason,
+        authorizedStaff: cancelAuthorizer,
       });
       if (res?.ok) {
         setOrderNotice({
@@ -204,6 +235,7 @@ export default function MenuOrderView({ table, onBack }) {
             : `Reduced ${cancelTargetItem.item_name} by ${res.cancelledQty} (remaining ${res.remainingQty}x).`,
         });
         setCancelTargetItem(null);
+        setCancelAuthorizer(null);
       } else {
         setOrderNotice({
           type: 'error',
@@ -678,13 +710,13 @@ export default function MenuOrderView({ table, onBack }) {
                         borderRadius: '7px',
                         fontSize: '10.5px',
                         fontWeight: '800',
-                        color: '#ef4444',
-                        borderColor: 'rgba(239, 68, 68, 0.35)',
-                        background: 'rgba(239, 68, 68, 0.08)'
+                        color: canCancelFiredKot ? '#ef4444' : '#f59e0b',
+                        borderColor: canCancelFiredKot ? 'rgba(239, 68, 68, 0.35)' : 'rgba(245, 158, 11, 0.35)',
+                        background: canCancelFiredKot ? 'rgba(239, 68, 68, 0.08)' : 'rgba(245, 158, 11, 0.08)'
                       }}
-                      title="Cancel this fired item"
+                      title={canCancelFiredKot ? 'Cancel this fired item' : 'Manager or Owner PIN required to cancel'}
                     >
-                      <X size={12} />
+                      {canCancelFiredKot ? <X size={12} /> : <Lock size={11} />}
                       <span>Cancel</span>
                     </button>
                   </div>
@@ -1062,7 +1094,7 @@ export default function MenuOrderView({ table, onBack }) {
 
       {/* Cancel Fired KOT Item Modal */}
       {cancelTargetItem && (
-        <div className="modal-overlay" onClick={() => !isCancelling && setCancelTargetItem(null)} style={{ alignItems: 'center', padding: '14px' }}>
+        <div className="modal-overlay" onClick={closeCancelModal} style={{ alignItems: 'center', padding: '14px' }}>
           <div className="glass-panel" onClick={e => e.stopPropagation()} style={{
             width: '100%',
             maxWidth: '370px',
@@ -1101,7 +1133,7 @@ export default function MenuOrderView({ table, onBack }) {
               </div>
               <button
                 type="button"
-                onClick={() => !isCancelling && setCancelTargetItem(null)}
+                onClick={closeCancelModal}
                 style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', padding: '4px' }}
               >
                 <X size={18} />
@@ -1120,6 +1152,11 @@ export default function MenuOrderView({ table, onBack }) {
               <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
                 Status: <strong>{cancelTargetItem.status}</strong> • ₹{cancelTargetItem.amount}
               </div>
+              {cancelAuthorizer && (
+                <div style={{ fontSize: '10.5px', color: '#10b981', fontWeight: '800', marginTop: '4px' }}>
+                  Authorized by: {cancelAuthorizer.name} ({cancelAuthorizer.role})
+                </div>
+              )}
             </div>
 
             {(cancelTargetItem.status === 'READY' || cancelTargetItem.status === 'SERVED' || cancelTargetItem.status === 'PREPARING') && (
@@ -1162,7 +1199,10 @@ export default function MenuOrderView({ table, onBack }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <button
                     type="button"
-                    onClick={() => setCancelItemQty(q => Math.max(1, Math.round((q - 1) * 100) / 100))}
+                    onClick={() => {
+                      const minQty = Number(cancelTargetItem.qty) % 1 ? 0.5 : 1;
+                      setCancelItemQty(q => Math.max(minQty, Math.round((q - 1) * 100) / 100));
+                    }}
                     className="btn btn-ghost"
                     style={{ width: '38px', height: '36px', minHeight: '36px', padding: 0 }}
                   >
@@ -1239,7 +1279,7 @@ export default function MenuOrderView({ table, onBack }) {
               <button
                 type="button"
                 disabled={isCancelling}
-                onClick={() => setCancelTargetItem(null)}
+                onClick={closeCancelModal}
                 className="btn btn-ghost"
                 style={{ flex: 1, height: '40px', fontSize: '12.5px', fontWeight: '800' }}
               >
@@ -1259,6 +1299,24 @@ export default function MenuOrderView({ table, onBack }) {
           </div>
         </div>
       )}
+
+      {/* Manager / Owner PIN Approval for Cancelling Fired KOT Items */}
+      <WaiterAuthModal
+        isOpen={Boolean(pendingCancelAuthItem)}
+        requirePrivileged={true}
+        switchProfile={false}
+        title="Manager / Owner Approval"
+        subtitle="Only Manager or Owner can cancel already-fired KOT items"
+        submitLabel="Verify & Continue"
+        onClose={() => setPendingCancelAuthItem(null)}
+        onAuthSuccess={(staffMember) => {
+          const itemToCancel = pendingCancelAuthItem;
+          setPendingCancelAuthItem(null);
+          if (itemToCancel) {
+            startCancelFlow(itemToCancel, staffMember);
+          }
+        }}
+      />
 
       {/* Full-Screen Dish Photo Viewer (No Remove/Upload Controls in Dine Mode) */}
       <DishImageLightbox

@@ -298,7 +298,9 @@ export function CaptainProvider({ children }) {
     return { id: '4', name: 'AMIT (Waiter)', role: 'WAITER', pin: '1111' };
   });
 
-  const canManageDishImages = isOwnerOrManagerRole(currentWaiter?.role);
+  const isManagerOrOwner = isOwnerOrManagerRole(currentWaiter?.role);
+  const canManageDishImages = isManagerOrOwner;
+  const canCancelFiredKot = isManagerOrOwner;
 
   const selectWaiter = useCallback((waiter) => {
     setCurrentWaiter(waiter);
@@ -736,10 +738,27 @@ export function CaptainProvider({ children }) {
     return { success: true, kotNumber: nextKotNum };
   }, [tables, dailyKotCounter, currentWaiter]);
 
-  // Cancel full or partial quantity of an already-fired KOT item
-  const cancelOrderItem = useCallback(async ({ item, cancelQty, reason = '' }) => {
+  // Cancel full or partial quantity of an already-fired KOT item (Manager or Owner only)
+  const cancelOrderItem = useCallback(async ({ item, cancelQty, reason = '', authorizedStaff = null }) => {
     if (!item?.id) return { ok: false, error: 'Missing order item' };
     soundEngine.playTap();
+
+    const candidateAuthorizer = authorizedStaff || (isOwnerOrManagerRole(currentWaiter?.role) ? currentWaiter : null);
+    let verifiedAuthorizer = null;
+    if (candidateAuthorizer && isOwnerOrManagerRole(candidateAuthorizer.role)) {
+      if (staff.length > 0) {
+        const matched = staff.find(s => String(s.id) === String(candidateAuthorizer.id));
+        if (matched && isOwnerOrManagerRole(matched.role)) {
+          verifiedAuthorizer = matched;
+        }
+      } else {
+        verifiedAuthorizer = candidateAuthorizer;
+      }
+    }
+
+    if (!verifiedAuthorizer) {
+      return { ok: false, error: 'Only Manager or Owner can cancel fired KOT items.' };
+    }
 
     const currentQty = Number(item.qty) || 0;
     if (currentQty <= 0) return { ok: false, error: 'Invalid item quantity' };
@@ -752,7 +771,7 @@ export function CaptainProvider({ children }) {
     const effectiveCancelQty = Math.min(currentQty, Math.round(requestedCancel * 100) / 100);
     const isFullCancel = effectiveCancelQty >= currentQty - 0.0001;
     const cleanReason = (reason || '').trim() || 'Customer Cancelled';
-    const actorName = currentWaiter?.name || 'Captain';
+    const actorName = verifiedAuthorizer.name || 'Manager';
     const unitRate = Number(item.rate) || (currentQty > 0 ? Number(item.amount) / currentQty : 0);
 
     if (isFullCancel) {
@@ -912,7 +931,7 @@ export function CaptainProvider({ children }) {
       cancelledQty: effectiveCancelQty,
       remainingQty: isFullCancel ? 0 : Math.round((currentQty - effectiveCancelQty) * 100) / 100,
     };
-  }, [currentWaiter, tables]);
+  }, [currentWaiter, staff, tables]);
 
   const updateTablePax = useCallback(async (tableId, pax) => {
     soundEngine.playTap();
@@ -993,6 +1012,7 @@ export function CaptainProvider({ children }) {
     staff,
     currentWaiter,
     canManageDishImages,
+    canCancelFiredKot,
     selectWaiter,
     isLoading,
     isMuted,
