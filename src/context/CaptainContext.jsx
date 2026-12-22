@@ -482,8 +482,10 @@ export function CaptainProvider({ children }) {
         const updated = payload.new;
         setOrderItems(prev => prev.map(i => (i.id === updated.id ? updated : i)));
 
-        // Food Ready Alert for Waiter Pickup
-        if (updated.status === 'READY') {
+        // Food Ready Alert for Waiter Pickup (clear alert if SERVED or CANCELLED)
+        if (updated.is_cancelled || updated.status === 'CANCELLED') {
+          setReadyAlerts(prev => prev.filter(a => a.itemId !== updated.id));
+        } else if (updated.status === 'READY') {
           soundEngine.playFoodReadyChime();
           setReadyAlerts(prev => {
             if (prev.some(a => a.itemId === updated.id)) return prev;
@@ -602,7 +604,7 @@ export function CaptainProvider({ children }) {
         item_name: item.name,
         qty: item.qty,
         rate: itemRate,
-        amount: item.qty * itemRate,
+        amount: Math.round(item.qty * itemRate * 100) / 100,
         category: item.category || 'GENERAL',
         department: item.is_kitchen ? 'KITCHEN' : 'PANTRY',
       };
@@ -688,7 +690,7 @@ export function CaptainProvider({ children }) {
         item_name: item.name,
         qty: item.qty,
         rate: itemRate,
-        amount: item.qty * itemRate,
+        amount: Math.round(item.qty * itemRate * 100) / 100,
         category: item.category,
         category_order: item.category_order,
         customization: item.customization || '',
@@ -733,6 +735,184 @@ export function CaptainProvider({ children }) {
 
     return { success: true, kotNumber: nextKotNum };
   }, [tables, dailyKotCounter, currentWaiter]);
+
+  // Cancel full or partial quantity of an already-fired KOT item
+  const cancelOrderItem = useCallback(async ({ item, cancelQty, reason = '' }) => {
+    if (!item?.id) return { ok: false, error: 'Missing order item' };
+    soundEngine.playTap();
+
+    const currentQty = Number(item.qty) || 0;
+    if (currentQty <= 0) return { ok: false, error: 'Invalid item quantity' };
+
+    const requestedCancel = Number(cancelQty ?? currentQty);
+    if (!Number.isFinite(requestedCancel) || requestedCancel <= 0) {
+      return { ok: false, error: 'Cancel quantity must be greater than zero' };
+    }
+
+    const effectiveCancelQty = Math.min(currentQty, Math.round(requestedCancel * 100) / 100);
+    const isFullCancel = effectiveCancelQty >= currentQty - 0.0001;
+    const cleanReason = (reason || '').trim() || 'Customer Cancelled';
+    const actorName = currentWaiter?.name || 'Captain';
+    const unitRate = Number(item.rate) || (currentQty > 0 ? Number(item.amount) / currentQty : 0);
+
+    if (isFullCancel) {
+      const { error: updErr } = await supabase
+        .from('order_items')
+        .update({
+          is_cancelled: true,
+          status: 'CANCELLED',
+          cancel_reason: cleanReason,
+          authorized_by: actorName,
+        })
+        .eq('id', item.id);
+
+      if (updErr) {
+        console.error('Error cancelling order item:', updErr);
+        return { ok: false, error: updErr.message || 'Failed to cancel item' };
+      }
+
+      setOrderItems(prev =>
+        prev.map(i =>
+          i.id === item.id
+            ? {
+                ...i,
+                is_cancelled: true,
+                status: 'CANCELLED',
+                cancel_reason: cleanReason,
+                authorized_by: actorName,
+              }
+            : i
+        )
+      );
+      setReadyAlerts(prev => prev.filter(a => a.itemId !== item.id));
+
+      // If all items on this KOT are cancelled, mark the KOT itself CANCELLED
+      if (item.kot_id) {
+        const { data: remainingKotItems } = await supabase
+          .from('order_items')
+          .select('id')
+          .eq('kot_id', item.kot_id)
+          .eq('is_cancelled', false)
+          .neq('status', 'CANCELLED');
+
+        if (Array.isArray(remainingKotItems) && remainingKotItems.length === 0) {
+          await supabase
+            .from('kots')
+            .update({ status: 'CANCELLED' })
+            .eq('id', item.kot_id);
+
+          setKots(prev =>
+            prev.map(k => (String(k.id) === String(item.kot_id) ? { ...k, status: 'CANCELLED' } : k))
+          );
+
+          if (item.kot_number != null) {
+            const tbl = tables.find(t => t.id === item.table_id);
+            if (tbl?.kot_nos?.length) {
+              const filteredKotNos = tbl.kot_nos.filter(num => num !== item.kot_number);
+              await supabase
+                .from('tables')
+                .update({ kot_nos: filteredKotNos })
+                .eq('id', item.table_id);
+              setTables(prev =>
+                prev.map(t => (t.id === item.table_id ? { ...t, kot_nos: filteredKotNos } : t))
+              );
+            }
+          }
+        }
+      }
+
+      // If the table has zero active items left today, vacate it back to AVAILABLE
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const { data: remainingTableItems } = await supabase
+        .from('order_items')
+        .select('id')
+        .eq('table_id', item.table_id)
+        .eq('is_cancelled', false)
+        .in('status', ['PENDING', 'PREPARING', 'READY', 'SERVED'])
+        .gte('created_at', todayStart.toISOString());
+
+      if (Array.isArray(remainingTableItems) && remainingTableItems.length === 0) {
+        localStorage.removeItem(`inamdar_cust_${item.table_id}`);
+        await supabase
+          .from('tables')
+          .update({
+            status: 'AVAILABLE',
+            kot_nos: [],
+            active_waiter: null,
+            customer_name: '',
+            customer_phone: '',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', item.table_id);
+
+        setTables(prev =>
+          prev.map(t =>
+            t.id === item.table_id
+              ? {
+                  ...t,
+                  status: 'AVAILABLE',
+                  kot_nos: [],
+                  active_waiter: null,
+                  customer_name: '',
+                  customer_phone: '',
+                }
+              : t
+          )
+        );
+      }
+    } else {
+      const remainingQty = Math.round((currentQty - effectiveCancelQty) * 100) / 100;
+      const remainingAmount = Math.round(remainingQty * unitRate * 100) / 100;
+
+      const { error: updErr } = await supabase
+        .from('order_items')
+        .update({
+          qty: remainingQty,
+          amount: remainingAmount,
+        })
+        .eq('id', item.id);
+
+      if (updErr) {
+        console.error('Error reducing order item quantity:', updErr);
+        return { ok: false, error: updErr.message || 'Failed to update item quantity' };
+      }
+
+      setOrderItems(prev =>
+        prev.map(i =>
+          i.id === item.id
+            ? { ...i, qty: remainingQty, amount: remainingAmount }
+            : i
+        )
+      );
+    }
+
+    // Record in cancellations_audit table (best-effort)
+    try {
+      await supabase.from('cancellations_audit').insert([
+        {
+          kot_id: item.kot_id || null,
+          kot_number: item.kot_number || null,
+          table_id: String(item.table_id),
+          item_code: String(item.item_code || ''),
+          item_name: String(item.item_name || ''),
+          qty: effectiveCancelQty,
+          rate: unitRate,
+          reason: cleanReason,
+          authorized_by: actorName,
+        },
+      ]);
+    } catch (auditErr) {
+      console.warn('Could not write cancellations_audit record:', auditErr);
+    }
+
+    return {
+      ok: true,
+      isFullCancel,
+      cancelledQty: effectiveCancelQty,
+      remainingQty: isFullCancel ? 0 : Math.round((currentQty - effectiveCancelQty) * 100) / 100,
+    };
+  }, [currentWaiter, tables]);
 
   const updateTablePax = useCallback(async (tableId, pax) => {
     soundEngine.playTap();
@@ -818,6 +998,7 @@ export function CaptainProvider({ children }) {
     isMuted,
     toggleMute,
     fireKot,
+    cancelOrderItem,
     orderItems,
     kots,
     updateTablePax,
