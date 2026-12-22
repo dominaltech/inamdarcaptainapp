@@ -20,6 +20,15 @@ export function isOwnerOrManagerRole(role) {
   return normalized === 'OWNER' || normalized === 'MANAGER';
 }
 
+export function sortTablesAscending(tableList = []) {
+  return [...tableList].sort((a, b) =>
+    String(a?.id ?? '').trim().localeCompare(String(b?.id ?? '').trim(), undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    })
+  );
+}
+
 export function CaptainProvider({ children }) {
   const [tables, setTables] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
@@ -344,7 +353,7 @@ export function CaptainProvider({ children }) {
             }
             return t;
           });
-        setTables(dineInTables);
+        setTables(sortTablesAscending(dineInTables));
       }
 
       // 2. Menu Items sorted by category_order, then code
@@ -430,7 +439,7 @@ export function CaptainProvider({ children }) {
               tbl.customer_name = '';
               tbl.customer_phone = '';
             }
-            setTables(prev => [...prev.filter(t => t.id !== tbl.id), tbl]);
+            setTables(prev => sortTablesAscending([...prev.filter(t => t.id !== tbl.id), tbl]));
           }
         } else if (payload.eventType === 'UPDATE') {
           const sec = (payload.new.section || '').toUpperCase();
@@ -443,7 +452,7 @@ export function CaptainProvider({ children }) {
               tbl.customer_name = '';
               tbl.customer_phone = '';
             }
-            setTables(prev => prev.map(t => (t.id === tbl.id ? tbl : t)));
+            setTables(prev => sortTablesAscending(prev.map(t => (t.id === tbl.id ? tbl : t))));
           } else {
             const delId = payload.new?.id || payload.old?.id;
             setTables(prev => prev.filter(t => t.id !== delId));
@@ -883,6 +892,7 @@ export function CaptainProvider({ children }) {
     } else {
       const remainingQty = Math.round((currentQty - effectiveCancelQty) * 100) / 100;
       const remainingAmount = Math.round(remainingQty * unitRate * 100) / 100;
+      const cancelledAmount = Math.round(effectiveCancelQty * unitRate * 100) / 100;
 
       const { error: updErr } = await supabase
         .from('order_items')
@@ -904,6 +914,29 @@ export function CaptainProvider({ children }) {
             : i
         )
       );
+
+      // Insert a cancelled line item on the same KOT so KDS displays the cancelled portion clearly
+      await supabase.from('order_items').insert([
+        {
+          kot_id: item.kot_id || null,
+          kot_number: item.kot_number || null,
+          table_id: item.table_id,
+          item_code: item.item_code,
+          item_name: item.item_name,
+          qty: effectiveCancelQty,
+          rate: unitRate,
+          amount: cancelledAmount,
+          category: item.category || 'GENERAL',
+          category_order: item.category_order ?? 99,
+          customization: item.customization || '',
+          department: item.department || 'KITCHEN',
+          is_staged: false,
+          is_cancelled: true,
+          cancel_reason: cleanReason,
+          authorized_by: actorName,
+          status: 'CANCELLED',
+        },
+      ]);
     }
 
     // Record in cancellations_audit table (best-effort)

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useCaptain } from '../context/CaptainContext';
+import { useCaptain, sortTablesAscending } from '../context/CaptainContext';
 import {
   Plus,
   Grid3X3,
@@ -24,7 +24,7 @@ export default function TableGrid({ onSelectTable }) {
     return s === 'GENERAL' || s === 'FAMILY AC' || s === 'AC';
   };
 
-  const dineInTables = tables.filter(t => isDineInSection(t.section));
+  const dineInTables = sortTablesAscending(tables.filter(t => isDineInSection(t.section)));
 
   const filteredTables = selectedSection === 'ALL'
     ? dineInTables
