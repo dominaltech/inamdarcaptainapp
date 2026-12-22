@@ -1,6 +1,7 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useCaptain } from '../context/CaptainContext';
 import { soundEngine } from '../services/soundEngine';
+import DishImageLightbox from './DishImageLightbox';
 import {
   ArrowLeft,
   Search,
@@ -11,13 +12,8 @@ import {
   Clock,
   X,
   Trash2,
-  Camera,
   User,
-  Edit3,
-  Cloud,
-  CloudOff,
-  Loader2,
-  RefreshCw
+  Edit3
 } from 'lucide-react';
 
 export default function MenuOrderView({ table, onBack }) {
@@ -26,11 +22,6 @@ export default function MenuOrderView({ table, onBack }) {
     fireKot,
     orderItems,
     dishImages,
-    dishImageMeta,
-    uploadingDishCodes,
-    uploadDishImage,
-    removeDishImage,
-    syncPendingDishImages,
     getTableCustomer,
     setTableCustomer
   } = useCaptain();
@@ -50,22 +41,8 @@ export default function MenuOrderView({ table, onBack }) {
   const [customerPhone, setCustomerPhone] = useState(table.customer_phone || table.customerPhone || existingCust.phone || '');
   const [isCustModalOpen, setIsCustModalOpen] = useState(false);
 
-  // Dish Image Upload & Sync State
-  const fileInputRef = useRef(null);
-  const [uploadTargetCode, setUploadTargetCode] = useState(null);
+  // Full-screen dish photo preview state
   const [previewDish, setPreviewDish] = useState(null);
-  const [syncNotice, setSyncNotice] = useState(null);
-  const [isSyncingAll, setIsSyncingAll] = useState(false);
-
-  useEffect(() => {
-    if (!syncNotice) return undefined;
-    const timer = setTimeout(() => setSyncNotice(null), 4000);
-    return () => clearTimeout(timer);
-  }, [syncNotice]);
-
-  const pendingSyncCount = useMemo(() => {
-    return Object.keys(dishImages).filter(code => dishImageMeta?.[code]?.synced === false).length;
-  }, [dishImages, dishImageMeta]);
 
   const isAcSection = (table.section || '').toUpperCase().includes('AC');
 
@@ -175,47 +152,6 @@ export default function MenuOrderView({ table, onBack }) {
     setTableCustomer(table.id, { name, phone });
   };
 
-  const handleTriggerUpload = (dishCode) => {
-    setUploadTargetCode(dishCode);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-      fileInputRef.current.click();
-    }
-  };
-
-  const handleFileChange = async (e) => {
-    const file = e.target.files?.[0];
-    if (file && uploadTargetCode) {
-      const targetCode = uploadTargetCode;
-      setPreviewDish(null);
-      const res = await uploadDishImage(targetCode, file);
-      if (res?.synced) {
-        setSyncNotice({ type: 'success', text: `Photo #${targetCode} saved to Supabase & cached locally.` });
-      } else if (res?.localSaved) {
-        setSyncNotice({ type: 'warning', text: `Saved locally (${res?.error || 'Supabase sync pending'}).` });
-      } else {
-        setSyncNotice({ type: 'error', text: res?.error || 'Failed to upload dish photo.' });
-      }
-    }
-  };
-
-  const handleSyncAllPending = async () => {
-    if (isSyncingAll) return;
-    setIsSyncingAll(true);
-    try {
-      const res = await syncPendingDishImages();
-      if (res.syncedCount > 0 && res.failedCount === 0) {
-        setSyncNotice({ type: 'success', text: `Synced ${res.syncedCount} photo(s) to Supabase.` });
-      } else if (res.failedCount > 0) {
-        setSyncNotice({ type: 'warning', text: res.lastError || `Synced ${res.syncedCount}, failed ${res.failedCount}.` });
-      } else {
-        setSyncNotice({ type: 'success', text: 'All dish photos are synced.' });
-      }
-    } finally {
-      setIsSyncingAll(false);
-    }
-  };
-
   const handleFireKot = async () => {
     if (cart.length === 0 || isFiring) return;
     setIsFiring(true);
@@ -242,14 +178,6 @@ export default function MenuOrderView({ table, onBack }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', position: 'relative', overflow: 'hidden' }}>
-      {/* Hidden file input for dish image upload */}
-      <input
-        type="file"
-        ref={fileInputRef}
-        accept="image/*"
-        onChange={handleFileChange}
-        style={{ display: 'none' }}
-      />
 
       {/* Mobile Top Bar */}
       <div style={{
@@ -448,85 +376,6 @@ export default function MenuOrderView({ table, onBack }) {
                 </button>
               ))}
             </div>
-
-            {pendingSyncCount > 0 && (
-              <div style={{
-                marginTop: '8px',
-                padding: '6px 10px',
-                borderRadius: '8px',
-                background: 'rgba(245, 158, 11, 0.12)',
-                border: '1px solid rgba(245, 158, 11, 0.3)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: '700', color: '#f59e0b' }}>
-                  <CloudOff size={13} />
-                  <span>{pendingSyncCount} local photo{pendingSyncCount > 1 ? 's' : ''} pending upload</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleSyncAllPending}
-                  disabled={isSyncingAll}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    background: '#f59e0b',
-                    color: '#000',
-                    fontSize: '11px',
-                    fontWeight: '800',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    flexShrink: 0
-                  }}
-                >
-                  <RefreshCw size={11} className={isSyncingAll ? 'spin' : ''} />
-                  <span>{isSyncingAll ? 'Syncing...' : 'Sync Now'}</span>
-                </button>
-              </div>
-            )}
-
-            {syncNotice && (
-              <div style={{
-                marginTop: '8px',
-                padding: '6px 10px',
-                borderRadius: '8px',
-                background: syncNotice.type === 'success'
-                  ? 'rgba(16, 185, 129, 0.14)'
-                  : syncNotice.type === 'warning'
-                    ? 'rgba(245, 158, 11, 0.14)'
-                    : 'rgba(239, 68, 68, 0.14)',
-                border: `1px solid ${syncNotice.type === 'success'
-                  ? 'rgba(16, 185, 129, 0.35)'
-                  : syncNotice.type === 'warning'
-                    ? 'rgba(245, 158, 11, 0.35)'
-                    : 'rgba(239, 68, 68, 0.35)'}`,
-                color: syncNotice.type === 'success'
-                  ? '#10b981'
-                  : syncNotice.type === 'warning'
-                    ? '#f59e0b'
-                    : '#ef4444',
-                fontSize: '11px',
-                fontWeight: '700',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px'
-              }}>
-                <span>{syncNotice.text}</span>
-                <button
-                  type="button"
-                  onClick={() => setSyncNotice(null)}
-                  style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0 }}
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Dish List for Mobile Scroll */}
@@ -544,8 +393,6 @@ export default function MenuOrderView({ table, onBack }) {
               const cartItem = cart.find(i => i.code === dish.code);
               const dishKey = String(dish.code);
               const dishImg = dishImages[dishKey];
-              const isDishUploading = Boolean(uploadingDishCodes[dishKey]);
-              const isDishSynced = Boolean(dishImageMeta?.[dishKey]?.synced);
 
               return (
                 <div
@@ -562,8 +409,8 @@ export default function MenuOrderView({ table, onBack }) {
                     background: cartItem ? 'rgba(59, 130, 246, 0.08)' : 'var(--bg-card)'
                   }}
                 >
-                  {/* Left: Food Item Image Thumbnail or Upload Button (Synced via Supabase + Cached in Local IDB) */}
-                  {dishImg ? (
+                  {/* Left: Food Item Image Thumbnail (Tap to view full screen) */}
+                  {dishImg && (
                     <div
                       onClick={() => setPreviewDish(dish)}
                       style={{
@@ -577,80 +424,14 @@ export default function MenuOrderView({ table, onBack }) {
                         border: '1.5px solid var(--border-bright)',
                         boxShadow: '0 2px 6px rgba(0,0,0,0.12)'
                       }}
-                      title="Tap to view or change dish photo"
+                      title="Tap to view dish photo full screen"
                     >
                       <img
                         src={dishImg}
                         alt={dish.name}
                         style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       />
-                      {isDishUploading && (
-                        <div style={{
-                          position: 'absolute',
-                          inset: 0,
-                          background: 'rgba(0, 0, 0, 0.55)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center'
-                        }}>
-                          <Loader2 size={18} color="#fff" className="spin" />
-                        </div>
-                      )}
-                      {!isDishUploading && !isDishSynced && (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            top: '3px',
-                            right: '3px',
-                            width: '9px',
-                            height: '9px',
-                            borderRadius: '50%',
-                            background: '#f59e0b',
-                            border: '1.5px solid #000'
-                          }}
-                          title="Local only - pending Supabase sync"
-                        />
-                      )}
-                      <div style={{
-                        position: 'absolute',
-                        bottom: 0,
-                        left: 0,
-                        right: 0,
-                        background: 'rgba(0, 0, 0, 0.55)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        padding: '1px 0'
-                      }}>
-                        <Camera size={9} color="#fff" />
-                      </div>
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleTriggerUpload(dish.code)}
-                      disabled={isDishUploading}
-                      style={{
-                        width: '52px',
-                        height: '52px',
-                        borderRadius: '10px',
-                        border: '1.5px dashed var(--border-bright)',
-                        background: 'var(--btn-ghost-bg)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '2px',
-                        color: 'var(--text-dim)',
-                        cursor: 'pointer',
-                        flexShrink: 0,
-                        padding: 0
-                      }}
-                      title="Upload photo for this dish (syncs via Supabase & caches locally)"
-                    >
-                      {isDishUploading ? <Loader2 size={15} className="spin" /> : <Camera size={15} />}
-                      <span style={{ fontSize: '8.5px', fontWeight: '800' }}>{isDishUploading ? 'Sync...' : '+ Photo'}</span>
-                    </button>
                   )}
 
                   {/* Middle: Dish Code, Name, Price */}
@@ -1146,99 +927,13 @@ export default function MenuOrderView({ table, onBack }) {
         </div>
       )}
 
-      {/* Dish Photo Preview and Manage Modal */}
-      {previewDish && (
-        <div className="modal-overlay" onClick={() => setPreviewDish(null)}>
-          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{
-            width: '90%',
-            maxWidth: '340px',
-            borderRadius: '16px',
-            padding: '16px',
-            background: 'var(--bg-surface)',
-            border: '1px solid var(--border-subtle)',
-            boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h4 style={{ fontSize: '15px', fontWeight: '900', color: 'var(--text-main)', margin: 0 }}>
-                  {previewDish.name}
-                </h4>
-                <p style={{ fontSize: '10.5px', color: 'var(--text-dim)', margin: '2px 0 0 0', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span>#{previewDish.code} •</span>
-                  {uploadingDishCodes[String(previewDish.code)] ? (
-                    <span style={{ color: '#3b82f6', fontWeight: '700' }}>Uploading to Supabase...</span>
-                  ) : dishImageMeta?.[String(previewDish.code)]?.synced ? (
-                    <span style={{ color: '#10b981', fontWeight: '700', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                      <Cloud size={11} /> Synced (Cached Locally)
-                    </span>
-                  ) : (
-                    <span style={{ color: '#f59e0b', fontWeight: '700', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                      <CloudOff size={11} /> Local Only (Pending Sync)
-                    </span>
-                  )}
-                </p>
-              </div>
-              <button
-                onClick={() => setPreviewDish(null)}
-                style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', padding: '4px' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div style={{
-              width: '100%',
-              height: '200px',
-              borderRadius: '12px',
-              overflow: 'hidden',
-              background: '#000',
-              border: '1px solid var(--border-subtle)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <img
-                src={dishImages[String(previewDish.code)]}
-                alt={previewDish.name}
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <button
-                onClick={() => handleTriggerUpload(previewDish.code)}
-                className="btn btn-primary"
-                style={{ flex: 1, height: '38px', fontSize: '12px', fontWeight: '800', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-              >
-                <Camera size={14} />
-                <span>Change Photo</span>
-              </button>
-
-              <button
-                onClick={async () => {
-                  const targetCode = previewDish.code;
-                  const res = await removeDishImage(targetCode);
-                  setPreviewDish(null);
-                  if (res && res.ok === false) {
-                    setSyncNotice({ type: 'warning', text: `Photo #${targetCode} removed locally (${res.error || 'Supabase delete failed'}).` });
-                  } else {
-                    setSyncNotice({ type: 'success', text: `Photo #${targetCode} removed from Supabase & all devices.` });
-                  }
-                }}
-                className="btn btn-ghost"
-                style={{ height: '38px', padding: '0 12px', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
-                title="Remove photo"
-              >
-                <Trash2 size={14} />
-                <span style={{ fontSize: '12px', fontWeight: '800' }}>Remove</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Full-Screen Dish Photo Viewer (No Remove/Upload Controls in Dine Mode) */}
+      <DishImageLightbox
+        dish={previewDish}
+        imageSrc={previewDish ? dishImages[String(previewDish.code)] : null}
+        price={previewDish ? (isAcSection ? (previewDish.ac_rate || previewDish.hall_rate) : (previewDish.hall_rate || previewDish.ac_rate)) : undefined}
+        onClose={() => setPreviewDish(null)}
+      />
     </div>
   );
 }

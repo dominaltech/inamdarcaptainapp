@@ -33,8 +33,8 @@ export function isSameRemoteVersion(localRemoteUpdatedAt, remoteUpdatedAt) {
   return Number.isFinite(a) && Number.isFinite(b) && a === b;
 }
 
-// Compress and resize image to lightweight thumbnail (max 260x260, ~20KB)
-export async function compressImage(file, maxDimension = 260, quality = 0.8) {
+// Compress and resize image for crisp full-screen display (~70-120KB JPEG)
+export async function compressImage(file, maxDimension = 960, quality = 0.82) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.readAsDataURL(file);

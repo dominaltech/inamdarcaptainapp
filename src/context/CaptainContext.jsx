@@ -15,6 +15,11 @@ import {
 
 const CaptainContext = createContext(null);
 
+export function isOwnerOrManagerRole(role) {
+  const normalized = String(role || '').trim().toUpperCase();
+  return normalized === 'OWNER' || normalized === 'MANAGER';
+}
+
 export function CaptainProvider({ children }) {
   const [tables, setTables] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
@@ -280,11 +285,20 @@ export function CaptainProvider({ children }) {
     setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Active waiter
+  // Active waiter / staff profile
   const [currentWaiter, setCurrentWaiter] = useState(() => {
     const saved = localStorage.getItem('inamdar_captain_waiter');
-    return saved ? JSON.parse(saved) : { id: '4', name: 'AMIT (Waiter)', role: 'WAITER', pin: '1111' };
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch {
+        localStorage.removeItem('inamdar_captain_waiter');
+      }
+    }
+    return { id: '4', name: 'AMIT (Waiter)', role: 'WAITER', pin: '1111' };
   });
+
+  const canManageDishImages = isOwnerOrManagerRole(currentWaiter?.role);
 
   const selectWaiter = useCallback((waiter) => {
     setCurrentWaiter(waiter);
@@ -337,7 +351,17 @@ export function CaptainProvider({ children }) {
 
       // 3. Staff Users
       const { data: sData } = await supabase.from('staff_users').select('*').eq('is_active', true);
-      if (sData) setStaff(sData);
+      if (sData) {
+        setStaff(sData);
+        setCurrentWaiter(prev => {
+          const matched = sData.find(s => String(s.id) === String(prev?.id));
+          if (matched) {
+            localStorage.setItem('inamdar_captain_waiter', JSON.stringify(matched));
+            return matched;
+          }
+          return prev;
+        });
+      }
 
       // 4. Counter
       const { data: cData } = await supabase.from('pos_counters').select('counter_val').eq('counter_key', 'daily_kot_counter').single();
@@ -788,6 +812,7 @@ export function CaptainProvider({ children }) {
     menuItems,
     staff,
     currentWaiter,
+    canManageDishImages,
     selectWaiter,
     isLoading,
     isMuted,

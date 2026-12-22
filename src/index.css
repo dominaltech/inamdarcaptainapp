@@ -237,8 +237,8 @@ html, body {
 
 /* Bottom Navigation Bar */
 .mobile-nav-bar {
-  height: 52px;
-  min-height: 52px;
+  height: calc(54px + env(safe-area-inset-bottom, 0px));
+  min-height: calc(54px + env(safe-area-inset-bottom, 0px));
   background: var(--bg-header);
   border-top: 1px solid var(--border-subtle);
   display: flex;
@@ -249,6 +249,7 @@ html, body {
   position: relative;
   width: 100%;
   box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .mobile-nav-item {
@@ -260,14 +261,14 @@ html, body {
   background: transparent;
   border: none;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
-  padding: 4px 10px;
-  border-radius: 8px;
+  padding: 4px 12px;
+  border-radius: 10px;
   transition: all 0.15s ease;
   flex: 1;
-  max-width: 100px;
+  max-width: 180px;
 }
 .mobile-nav-item.active {
   color: #2563eb;
