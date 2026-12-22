@@ -249,7 +249,7 @@ export default function TableGrid({ onSelectTable }) {
           const isAvailable = !isOccupied;
 
           const activeTableItems = isOccupied
-            ? orderItems.filter(i => i.table_id === table.id && !i.is_cancelled)
+            ? orderItems.filter(i => i.table_id === table.id && !i.is_cancelled && i.status !== 'CANCELLED')
             : [];
           const runningAmount = activeTableItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 

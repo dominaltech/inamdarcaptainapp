@@ -393,7 +393,7 @@ export function CaptainProvider({ children }) {
       const { data: oData } = await supabase
         .from('order_items')
         .select('*')
-        .in('status', ['PENDING', 'PREPARING', 'READY', 'SERVED'])
+        .in('status', ['PENDING', 'PREPARING', 'READY', 'SERVED', 'CANCELLED'])
         .gte('created_at', todayStart.toISOString())
         .order('created_at', { ascending: false });
 
@@ -916,27 +916,37 @@ export function CaptainProvider({ children }) {
       );
 
       // Insert a cancelled line item on the same KOT so KDS displays the cancelled portion clearly
-      await supabase.from('order_items').insert([
-        {
-          kot_id: item.kot_id || null,
-          kot_number: item.kot_number || null,
-          table_id: item.table_id,
-          item_code: item.item_code,
-          item_name: item.item_name,
-          qty: effectiveCancelQty,
-          rate: unitRate,
-          amount: cancelledAmount,
-          category: item.category || 'GENERAL',
-          category_order: item.category_order ?? 99,
-          customization: item.customization || '',
-          department: item.department || 'KITCHEN',
-          is_staged: false,
-          is_cancelled: true,
-          cancel_reason: cleanReason,
-          authorized_by: actorName,
-          status: 'CANCELLED',
-        },
-      ]);
+      const { data: insertedCancelled, error: insErr } = await supabase
+        .from('order_items')
+        .insert([
+          {
+            kot_id: item.kot_id || null,
+            kot_number: item.kot_number || null,
+            table_id: item.table_id,
+            item_code: item.item_code,
+            item_name: item.item_name,
+            qty: effectiveCancelQty,
+            rate: unitRate,
+            amount: cancelledAmount,
+            category: item.category || 'GENERAL',
+            category_order: item.category_order ?? 99,
+            customization: item.customization || '',
+            department: item.department || 'KITCHEN',
+            is_staged: false,
+            is_cancelled: true,
+            cancel_reason: cleanReason,
+            authorized_by: actorName,
+            status: 'CANCELLED',
+          },
+        ])
+        .select()
+        .single();
+
+      if (insErr) {
+        console.error('Error recording cancelled line item:', insErr);
+      } else if (insertedCancelled) {
+        setOrderItems(prev => [insertedCancelled, ...prev.filter(i => i.id !== insertedCancelled.id)]);
+      }
     }
 
     // Record in cancellations_audit table (best-effort)

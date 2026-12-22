@@ -202,9 +202,10 @@ export default function MenuOrderView({ table, onBack }) {
   };
 
   const startCancelFlow = (item, authorizer) => {
+    const totalQty = Number(item.qty) || 1;
     setCancelAuthorizer(authorizer);
     setCancelTargetItem(item);
-    setCancelItemQty(Number(item.qty) || 1);
+    setCancelItemQty(totalQty > 1 ? 0 : totalQty);
     setCancelReason('Customer Changed Mind');
   };
 
@@ -218,7 +219,7 @@ export default function MenuOrderView({ table, onBack }) {
   };
 
   const handleConfirmCancelItem = async () => {
-    if (!cancelTargetItem || isCancelling) return;
+    if (!cancelTargetItem || isCancelling || cancelItemQty <= 0) return;
     setIsCancelling(true);
     try {
       const res = await cancelOrderItem({
@@ -275,7 +276,17 @@ export default function MenuOrderView({ table, onBack }) {
     }
   };
 
-  const activeTableItems = orderItems.filter(i => i.table_id === table.id && !i.is_cancelled);
+  const activeTableItems = orderItems.filter(
+    i => i.table_id === table.id && !i.is_cancelled && i.status !== 'CANCELLED'
+  );
+  const activeTableKotIds = new Set(activeTableItems.map(i => String(i.kot_id)).filter(Boolean));
+  const cancelledTableItems = orderItems.filter(
+    i =>
+      i.table_id === table.id &&
+      (i.is_cancelled || i.status === 'CANCELLED') &&
+      i.kot_id &&
+      activeTableKotIds.has(String(i.kot_id))
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', position: 'relative', overflow: 'hidden' }}>
@@ -722,6 +733,53 @@ export default function MenuOrderView({ table, onBack }) {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {cancelledTableItems.length > 0 && (
+            <div style={{ marginTop: '14px' }}>
+              <div style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-dim)', textTransform: 'uppercase', marginBottom: '6px', letterSpacing: '0.4px' }}>
+                Cancelled on Active KOT ({cancelledTableItems.length})
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {cancelledTableItems.map(item => (
+                  <div
+                    key={item.id}
+                    className="glass-panel"
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      borderLeft: '4px solid #ef4444',
+                      background: 'rgba(239, 68, 68, 0.06)',
+                      opacity: 0.85
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: '800', color: '#ef4444', fontSize: '13px', textDecoration: 'line-through' }}>
+                        {item.qty}x {item.item_name}
+                      </div>
+                      <div style={{ fontSize: '10.5px', color: 'var(--text-dim)' }}>
+                        KOT #{item.kot_number} • {item.cancel_reason || 'Cancelled'}{item.authorized_by ? ` (${item.authorized_by})` : ''}
+                      </div>
+                    </div>
+                    <span style={{
+                      padding: '3px 7px',
+                      borderRadius: '6px',
+                      fontSize: '9.5px',
+                      fontWeight: '900',
+                      background: '#dc2626',
+                      color: '#fff',
+                      flexShrink: 0
+                    }}>
+                      CANCELLED
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -1174,62 +1232,144 @@ export default function MenuOrderView({ table, onBack }) {
               </div>
             )}
 
-            {Number(cancelTargetItem.qty) > 1 && (
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-muted)' }}>
-                    Quantity to Cancel
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setCancelItemQty(Number(cancelTargetItem.qty))}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#3b82f6',
-                      fontSize: '11px',
-                      fontWeight: '800',
-                      cursor: 'pointer',
-                      padding: 0
-                    }}
-                  >
-                    Cancel All ({cancelTargetItem.qty})
-                  </button>
+            {Number(cancelTargetItem.qty) > 1 && (() => {
+              const totalQty = Number(cancelTargetItem.qty);
+              const remainingQty = Math.max(0, Math.round((totalQty - cancelItemQty) * 100) / 100);
+              const setRemainingQty = (nextRem) => {
+                const clampedRem = Math.max(0, Math.min(totalQty, Math.round(nextRem * 100) / 100));
+                setCancelItemQty(Math.round((totalQty - clampedRem) * 100) / 100);
+              };
+              const setCancelQtyDirect = (nextCancel) => {
+                const clampedCancel = Math.max(0, Math.min(totalQty, Math.round(nextCancel * 100) / 100));
+                setCancelItemQty(clampedCancel);
+              };
+              const step = totalQty % 1 ? 0.5 : 1;
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {/* Stepper 1: Remaining on Order (starts at totalQty; clicking - subtracts from order) */}
+                  <div style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: 'var(--btn-ghost-bg)',
+                    border: '1px solid var(--border-subtle)'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                      <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-main)' }}>
+                        Remaining on Order
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setCancelQtyDirect(totalQty)}
+                        style={{
+                          background: 'rgba(239, 68, 68, 0.14)',
+                          border: '1px solid rgba(239, 68, 68, 0.35)',
+                          borderRadius: '6px',
+                          color: '#ef4444',
+                          fontSize: '10.5px',
+                          fontWeight: '800',
+                          cursor: 'pointer',
+                          padding: '2px 8px'
+                        }}
+                      >
+                        Cancel All ({totalQty})
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setRemainingQty(remainingQty - step)}
+                          disabled={remainingQty <= 0}
+                          className="btn btn-ghost"
+                          style={{ width: '38px', height: '36px', minHeight: '36px', padding: 0, opacity: remainingQty <= 0 ? 0.4 : 1 }}
+                          title="Reduce remaining order (cancel 1 more)"
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <EditableQtyInput
+                          value={remainingQty}
+                          onChange={setRemainingQty}
+                          allowZero={true}
+                          min={0}
+                          max={totalQty}
+                          height="36px"
+                          minWidth="52px"
+                          fontSize="15px"
+                          ariaLabel="Remaining order quantity"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setRemainingQty(remainingQty + step)}
+                          disabled={remainingQty >= totalQty}
+                          className="btn btn-ghost"
+                          style={{ width: '38px', height: '36px', minHeight: '36px', padding: 0, opacity: remainingQty >= totalQty ? 0.4 : 1 }}
+                          title="Keep 1 more on order"
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                      <span style={{ fontSize: '11px', fontWeight: '800', color: '#10b981' }}>
+                        Keep: {remainingQty}x
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Stepper 2: Items to Cancel (synced with Remaining) */}
+                  <div style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: cancelItemQty > 0 ? 'rgba(239, 68, 68, 0.08)' : 'var(--btn-ghost-bg)',
+                    border: cancelItemQty > 0 ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid var(--border-subtle)'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                      <label style={{ fontSize: '11px', fontWeight: '800', color: cancelItemQty > 0 ? '#ef4444' : 'var(--text-muted)' }}>
+                        Items to Cancel
+                      </label>
+                      <span style={{ fontSize: '10.5px', fontWeight: '700', color: 'var(--text-dim)' }}>
+                        Ordered: {totalQty}x
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setCancelQtyDirect(cancelItemQty - step)}
+                          disabled={cancelItemQty <= 0}
+                          className="btn btn-ghost"
+                          style={{ width: '38px', height: '36px', minHeight: '36px', padding: 0, opacity: cancelItemQty <= 0 ? 0.4 : 1 }}
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <EditableQtyInput
+                          value={cancelItemQty}
+                          onChange={setCancelQtyDirect}
+                          allowZero={true}
+                          min={0}
+                          max={totalQty}
+                          height="36px"
+                          minWidth="52px"
+                          fontSize="15px"
+                          ariaLabel="Quantity to cancel"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCancelQtyDirect(cancelItemQty + step)}
+                          disabled={cancelItemQty >= totalQty}
+                          className="btn btn-ghost"
+                          style={{ width: '38px', height: '36px', minHeight: '36px', padding: 0, opacity: cancelItemQty >= totalQty ? 0.4 : 1 }}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                      <span style={{ fontSize: '11px', fontWeight: '800', color: cancelItemQty > 0 ? '#ef4444' : 'var(--text-dim)' }}>
+                        Cancel: {cancelItemQty}x
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const minQty = Number(cancelTargetItem.qty) % 1 ? 0.5 : 1;
-                      setCancelItemQty(q => Math.max(minQty, Math.round((q - 1) * 100) / 100));
-                    }}
-                    className="btn btn-ghost"
-                    style={{ width: '38px', height: '36px', minHeight: '36px', padding: 0 }}
-                  >
-                    <Minus size={14} />
-                  </button>
-                  <EditableQtyInput
-                    value={cancelItemQty}
-                    onChange={(q) => setCancelItemQty(Math.min(Number(cancelTargetItem.qty), Math.max(0.01, q)))}
-                    allowZero={false}
-                    min={0.01}
-                    max={Number(cancelTargetItem.qty)}
-                    height="36px"
-                    minWidth="56px"
-                    fontSize="15px"
-                    ariaLabel="Quantity to cancel"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setCancelItemQty(q => Math.min(Number(cancelTargetItem.qty), Math.round((q + 1) * 100) / 100))}
-                    className="btn btn-ghost"
-                    style={{ width: '38px', height: '36px', minHeight: '36px', padding: 0 }}
-                  >
-                    <Plus size={14} />
-                  </button>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div>
               <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', color: 'var(--text-muted)', marginBottom: '6px' }}>
@@ -1287,13 +1427,27 @@ export default function MenuOrderView({ table, onBack }) {
               </button>
               <button
                 type="button"
-                disabled={isCancelling}
+                disabled={isCancelling || cancelItemQty <= 0}
                 onClick={handleConfirmCancelItem}
                 className="btn btn-danger"
-                style={{ flex: 1.5, height: '40px', fontSize: '12.5px', fontWeight: '800' }}
+                style={{
+                  flex: 1.5,
+                  height: '40px',
+                  fontSize: '12.5px',
+                  fontWeight: '800',
+                  opacity: cancelItemQty <= 0 ? 0.45 : 1
+                }}
               >
                 <Trash2 size={14} />
-                <span>{isCancelling ? 'Cancelling...' : 'Confirm Cancel'}</span>
+                <span>
+                  {isCancelling
+                    ? 'Cancelling...'
+                    : cancelItemQty <= 0
+                      ? 'Select Qty to Cancel'
+                      : cancelItemQty >= Number(cancelTargetItem.qty)
+                        ? `Cancel All (${cancelTargetItem.qty})`
+                        : `Cancel ${cancelItemQty} • Keep ${Math.round((Number(cancelTargetItem.qty) - cancelItemQty) * 100) / 100}`}
+                </span>
               </button>
             </div>
           </div>
